@@ -1,7 +1,7 @@
-name: IBKR Daily Telegram Report
+name: IBKR Daily Telegram & WeChat Report
 
 on:
-  workflow_dispatch: # 支持在 GitHub 页面随时手动一键触发测试
+  workflow_dispatch: # 统一由 cron-job.org 外部发令触发，支持随时手动测试
 
 jobs:
   run-report:
@@ -26,4 +26,5 @@ jobs:
           IBKR_QUERY_ID: ${{ secrets.IBKR_QUERY_ID }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
         run: python main.py
