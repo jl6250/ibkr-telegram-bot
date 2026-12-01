@@ -2,7 +2,7 @@
 """
 IBKR Daily Portfolio Report Generator & Dual-Channel Pusher
 Fetches portfolio and statement data via IBKR Flex Web Service (v3)
-and sends a daily briefing to Telegram and/or WeChat (via PushPlus).
+and sends a daily briefing to Telegram and/or WeChat Official Account (Sandbox/Test).
 """
 
 import html
@@ -14,12 +14,19 @@ import requests
 
 IBKR_TOKEN = os.getenv("IBKR_TOKEN")
 IBKR_QUERY_ID = os.getenv("IBKR_QUERY_ID")
+
+# Telegram 配置
 TG_BOT_TOKEN = os.getenv("TG_BOT_TOKEN")
 TG_CHAT_ID = os.getenv("TG_CHAT_ID")
-PUSHPLUS_TOKEN = os.getenv("PUSHPLUS_TOKEN")
+
+# 微信公众平台测试号直连配置
+WECHAT_APP_ID = os.getenv("WECHAT_APP_ID")
+WECHAT_APP_SECRET = os.getenv("WECHAT_APP_SECRET")
+WECHAT_TEMPLATE_ID = os.getenv("WECHAT_TEMPLATE_ID")
+WECHAT_OPENID = os.getenv("WECHAT_OPENID")
 
 HEADERS = {
-    "User-Agent": "Python/3.11 (IBKR-Dual-Notifier/1.1)"
+    "User-Agent": "Python/3.11 (IBKR-Dual-Notifier/1.2)"
 }
 
 PRIMARY_BASE_URL = "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService"
@@ -38,7 +45,7 @@ def has_telegram_config() -> bool:
 
 
 def has_wechat_config() -> bool:
-    return bool(PUSHPLUS_TOKEN)
+    return bool(WECHAT_APP_ID and WECHAT_APP_SECRET and WECHAT_TEMPLATE_ID and WECHAT_OPENID)
 
 
 def validate_environment():
@@ -48,7 +55,7 @@ def validate_environment():
     if not IBKR_QUERY_ID:
         missing.append("IBKR_QUERY_ID")
     if not has_telegram_config() and not has_wechat_config():
-        missing.append("TG_BOT_TOKEN/TG_CHAT_ID 或 PUSHPLUS_TOKEN（至少配置一个推送通道）")
+        missing.append("Telegram 或 微信测试号配置（至少配置一个推送通道）")
     if missing:
         raise ValueError(f"缺少必要环境变量配置: {', '.join(missing)}")
 
@@ -314,78 +321,79 @@ def format_telegram_message(data: dict) -> str:
     return "\n".join(lines)
 
 
-def format_wechat_message(data: dict) -> tuple[str, str]:
-    """Format extracted information into a mobile-friendly HTML card for WeChat (PushPlus)."""
-    cur = html.escape(data["currency"])
-    acc = html.escape(data["account_id"] or "主账户")
-    dt = html.escape(data["date"] or time.strftime("%Y-%m-%d"))
-
+def build_wechat_template_data(data: dict) -> dict:
+    """Build template data payload for WeChat Official Account Sandbox."""
+    cur = data["currency"]
+    dt = data["date"] or time.strftime("%Y-%m-%d")
     nav = data["nav"]
     daily_pnl = data["daily_pnl"]
     total_unrealized = data["total_unrealized_pnl"]
 
-    # 微信消息标题（显示在微信列表预览）
     if daily_pnl != 0.0:
         base_nav = nav - daily_pnl
         pct = (daily_pnl / base_nav * 100) if base_nav > 0 else 0.0
         pnl_sign = "+" if daily_pnl >= 0 else ""
-        title = f"IBKR 日报 ({dt}): ${nav:,.2f} ({pnl_sign}{pct:.2f}%)"
+        pnl_str = f"{'🟢' if daily_pnl >= 0 else '🔴'} {cur} ${daily_pnl:+,.2f} ({pnl_sign}{pct:,.2f}%)"
     else:
-        title = f"IBKR 日报 ({dt}): ${nav:,.2f}"
+        pnl_str = f"{cur} $0.00 (0.00%)"
 
-    blocks = [
-        '<div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:14px;line-height:1.6;color:#222;">',
-        f'<div style="font-size:16px;font-weight:bold;margin-bottom:4px;">📊 IBKR 每日投资资产报告</div>',
-        f'<div style="color:#666;font-size:12px;margin-bottom:10px;">账户: {acc} | 结算日: {dt}</div>',
-        '<div style="background:#f7f8fa;border-radius:8px;padding:10px 12px;margin-bottom:12px;">',
-        f'<div>💰 <b>账户总资产 (NAV):</b> {cur} ${nav:,.2f}</div>',
-        f'<div>🏢 <b>持仓证券总值:</b> {cur} ${data["securities_val"]:,.2f}</div>',
-        f'<div>💵 <b>可用现金余额:</b> {cur} ${data["cash"]:,.2f}</div>',
-    ]
+    unreal_str = f"{'🟢' if total_unrealized >= 0 else '🔴'} {cur} ${total_unrealized:+,.2f}"
 
-    if data["accruals"] != 0.0:
-        blocks.append(f'<div>🧾 <b>应计利息/股息:</b> {cur} ${data["accruals"]:,.2f}</div>')
-
-    if daily_pnl != 0.0:
-        pnl_color = "#16a34a" if daily_pnl >= 0 else "#dc2626"
-        pnl_icon = "🟢" if daily_pnl >= 0 else "🔴"
-        pnl_sign = "+" if daily_pnl >= 0 else ""
-        base_nav = nav - daily_pnl
-        pct = (daily_pnl / base_nav * 100) if base_nav > 0 else 0.0
-        blocks.append(
-            f'<div>📈 <b>当日盈亏变动:</b> {pnl_icon} '
-            f'<span style="color:{pnl_color};font-weight:bold;">{cur} ${daily_pnl:+,.2f} ({pnl_sign}{pct:,.2f}%)</span></div>'
-        )
-
-    unreal_color = "#16a34a" if total_unrealized >= 0 else "#dc2626"
-    unreal_icon = "🟢" if total_unrealized >= 0 else "🔴"
-    blocks.append(
-        f'<div>📊 <b>持仓累计浮盈:</b> {unreal_icon} '
-        f'<span style="color:{unreal_color};font-weight:bold;">{cur} ${total_unrealized:+,.2f}</span></div>'
-    )
-    blocks.append('</div>')
-
-    blocks.append('<div style="font-weight:bold;margin-bottom:6px;">📦 核心持仓明细</div>')
     positions = sorted(data["positions"], key=lambda x: x["value"], reverse=True)
     if positions:
+        pos_lines = []
         for pos in positions:
-            sym = html.escape(pos["symbol"])
-            pos_color = "#16a34a" if pos["unrealized_pnl"] >= 0 else "#dc2626"
-            pos_icon = "🟢" if pos["unrealized_pnl"] >= 0 else "🔴"
             weight = (pos["value"] / nav * 100) if nav > 0 else 0.0
-            blocks.append(
-                f'<div style="border-bottom:1px solid #eee;padding:6px 0;">'
-                f'<div><b>{sym}</b>: {pos["quantity"]:,.1f} 股 | 市值 ${pos["value"]:,.2f} ({weight:.1f}%)</div>'
-                f'<div style="color:#555;font-size:13px;">现价 ${pos["mark_price"]:,.2f} | '
-                f'浮盈 {pos_icon} <span style="color:{pos_color};">${pos["unrealized_pnl"]:+,.2f}</span></div>'
-                f'</div>'
+            icon = "🟢" if pos["unrealized_pnl"] >= 0 else "🔴"
+            pos_lines.append(
+                f"• {pos['symbol']}: ${pos['value']:,.2f} ({weight:.1f}%) | {icon}${pos['unrealized_pnl']:+,.2f}"
             )
+        positions_str = "\n".join(pos_lines)
     else:
-        blocks.append('<div style="color:#888;">暂无持仓或未勾选 Open Positions 字段</div>')
+        positions_str = "暂无持仓明细"
 
-    blocks.append(f'<div style="color:#999;font-size:12px;margin-top:10px;">⏱ 推送时间 (UTC): {time.strftime("%Y-%m-%d %H:%M:%S")}</div>')
-    blocks.append('</div>')
-    return title, "".join(blocks)
+    return {
+        "date": {"value": f"{dt} (账户 {data['account_id'] or '主账户'})"},
+        "nav": {"value": f"{cur} ${nav:,.2f} (现金 ${data['cash']:,.2f})"},
+        "pnl": {"value": pnl_str},
+        "unrealized": {"value": unreal_str},
+        "positions": {"value": positions_str}
+    }
+
+
+def get_wechat_access_token(app_id: str, app_secret: str) -> str:
+    """Fetch short-lived access_token directly from WeChat Official API."""
+    url = "https://api.weixin.qq.com/cgi-bin/token"
+    params = {
+        "grant_type": "client_credential",
+        "appid": app_id,
+        "secret": app_secret
+    }
+    resp = requests.get(url, params=params, timeout=20)
+    if resp.status_code != 200:
+        raise RuntimeError(f"获取微信 access_token HTTP 失败: {resp.status_code} - {resp.text}")
+    res_json = resp.json()
+    if "access_token" not in res_json:
+        raise RuntimeError(f"获取微信 access_token 报错 [{res_json.get('errcode')}]: {res_json.get('errmsg')}")
+    return res_json["access_token"]
+
+
+def send_wechat_template(app_id: str, app_secret: str, openid: str, template_id: str, template_data: dict):
+    """Send template message directly via WeChat Official API."""
+    access_token = get_wechat_access_token(app_id, app_secret)
+    url = f"https://api.weixin.qq.com/cgi-bin/message/template/send?access_token={access_token}"
+    payload = {
+        "touser": openid,
+        "template_id": template_id,
+        "data": template_data
+    }
+    resp = requests.post(url, json=payload, timeout=20)
+    if resp.status_code != 200:
+        raise RuntimeError(f"微信模板消息 HTTP 请求失败: {resp.status_code} - {resp.text}")
+    res_json = resp.json()
+    if res_json.get("errcode", -1) != 0:
+        raise RuntimeError(f"微信模板消息推送失败 [{res_json.get('errcode')}]: {res_json.get('errmsg')}")
+    print("✔ 微信测试号直连推送成功！")
 
 
 def send_telegram(bot_token: str, chat_id: str, message: str):
@@ -403,27 +411,6 @@ def send_telegram(bot_token: str, chat_id: str, message: str):
     print("✔ Telegram 消息推送成功！")
 
 
-def send_wechat_pushplus(token: str, title: str, content: str):
-    """Send HTML message to personal WeChat via PushPlus."""
-    url = "https://www.pushplus.plus/send"
-    payload = {
-        "token": token,
-        "title": title,
-        "content": content,
-        "template": "html"
-    }
-    resp = requests.post(url, json=payload, timeout=20)
-    if resp.status_code != 200:
-        raise RuntimeError(f"微信 (PushPlus) HTTP 请求失败: {resp.status_code} - {resp.text}")
-    try:
-        res_json = resp.json()
-    except ValueError:
-        raise RuntimeError(f"微信 (PushPlus) 响应解析失败: {resp.text}")
-    if res_json.get("code") != 200:
-        raise RuntimeError(f"微信 (PushPlus) 推送失败: {res_json.get('msg', resp.text)}")
-    print("✔ 微信 (PushPlus) 消息推送成功！")
-
-
 def dispatch_notifications(parsed_data: dict):
     """Dispatch report to all configured notification channels."""
     errors = []
@@ -438,10 +425,10 @@ def dispatch_notifications(parsed_data: dict):
 
     if has_wechat_config():
         try:
-            wx_title, wx_content = format_wechat_message(parsed_data)
-            send_wechat_pushplus(PUSHPLUS_TOKEN, wx_title, wx_content)
+            wx_data = build_wechat_template_data(parsed_data)
+            send_wechat_template(WECHAT_APP_ID, WECHAT_APP_SECRET, WECHAT_OPENID, WECHAT_TEMPLATE_ID, wx_data)
         except Exception as e:
-            print(f"❌ 微信推送异常: {e}", file=sys.stderr)
+            print(f"❌ 微信测试号推送异常: {e}", file=sys.stderr)
             errors.append(f"WeChat: {e}")
 
     if errors:
@@ -449,34 +436,39 @@ def dispatch_notifications(parsed_data: dict):
 
 
 def main():
+    ibkr_fetched = False
     try:
         validate_environment()
         xml_data = fetch_ibkr_statement(IBKR_TOKEN, IBKR_QUERY_ID)
+        ibkr_fetched = True
         parsed_data = parse_statement(xml_data)
         dispatch_notifications(parsed_data)
     except Exception as e:
         print(f"❌ 执行出错: {e}", file=sys.stderr)
         err_text = html.escape(str(e))
+        hint = "请检查对应推送通道的密钥配置。" if ibkr_fetched else "请检查 IBKR Token 是否到期或 Query ID 是否正确。"
 
         if has_telegram_config():
             err_msg = (
                 f"⚠️ <b>IBKR 报表推送失败警报</b>\n\n"
                 f"错误信息: <code>{err_text}</code>\n\n"
-                f"请检查 IBKR Token 是否到期或 Query ID 是否正确。"
+                f"{hint}"
             )
             try:
                 send_telegram(TG_BOT_TOKEN, TG_CHAT_ID, err_msg)
             except Exception as tg_err:
                 print(f"发送 Telegram 报警失败: {tg_err}", file=sys.stderr)
 
-        if has_wechat_config():
-            wx_err_html = (
-                f"<p>⚠️ <b>IBKR 报表推送失败警报</b></p>"
-                f"<p>错误信息: <code>{err_text}</code></p>"
-                f"<p>请检查 IBKR Token 是否到期或 Query ID 是否正确。</p>"
-            )
+        if has_wechat_config() and not ibkr_fetched:
+            wx_err_data = {
+                "date": {"value": time.strftime("%Y-%m-%d %H:%M:%S")},
+                "nav": {"value": "拉取失败"},
+                "pnl": {"value": "请查看详情"},
+                "unrealized": {"value": "--"},
+                "positions": {"value": f"错误: {str(e)[:120]}"}
+            }
             try:
-                send_wechat_pushplus(PUSHPLUS_TOKEN, "⚠️ IBKR 报表推送失败警报", wx_err_html)
+                send_wechat_template(WECHAT_APP_ID, WECHAT_APP_SECRET, WECHAT_OPENID, WECHAT_TEMPLATE_ID, wx_err_data)
             except Exception as wx_err:
                 print(f"发送微信报警失败: {wx_err}", file=sys.stderr)
 
