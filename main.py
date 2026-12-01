@@ -333,22 +333,25 @@ def build_wechat_template_data(data: dict) -> dict:
         base_nav = nav - daily_pnl
         pct = (daily_pnl / base_nav * 100) if base_nav > 0 else 0.0
         pnl_sign = "+" if daily_pnl >= 0 else ""
-        pnl_str = f"{'🟢' if daily_pnl >= 0 else '🔴'} {cur} ${daily_pnl:+,.2f} ({pnl_sign}{pct:,.2f}%)"
+        pnl_str = f"{cur} ${daily_pnl:+,.2f} ({pnl_sign}{pct:,.2f}%)"
     else:
         pnl_str = f"{cur} $0.00 (0.00%)"
 
-    unreal_str = f"{'🟢' if total_unrealized >= 0 else '🔴'} {cur} ${total_unrealized:+,.2f}"
+    unreal_str = f"{cur} ${total_unrealized:+,.2f}"
 
+    # 微信模板单字段不支持换行且限长约200字符，组装紧凑单行摘要以防被微信静默丢弃
     positions = sorted(data["positions"], key=lambda x: x["value"], reverse=True)
     if positions:
-        pos_lines = []
+        parts = []
         for pos in positions:
-            weight = (pos["value"] / nav * 100) if nav > 0 else 0.0
-            icon = "🟢" if pos["unrealized_pnl"] >= 0 else "🔴"
-            pos_lines.append(
-                f"• {pos['symbol']}: ${pos['value']:,.2f} ({weight:.1f}%) | {icon}${pos['unrealized_pnl']:+,.2f}"
-            )
-        positions_str = "\n".join(pos_lines)
+            sym = "美债" if pos["symbol"].startswith("T ") else pos["symbol"]
+            item = f"{sym} ${pos['value']:,.0f}({pos['unrealized_pnl']:+,.0f})"
+            candidate = " | ".join(parts + [item])
+            if len(candidate) > 165:
+                parts.append(f"等{len(positions)}只")
+                break
+            parts.append(item)
+        positions_str = " | ".join(parts)
     else:
         positions_str = "暂无持仓明细"
 
