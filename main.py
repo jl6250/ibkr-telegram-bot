@@ -339,29 +339,29 @@ def build_wechat_template_data(data: dict) -> dict:
 
     unreal_str = f"{cur} ${total_unrealized:+,.2f}"
 
-    # 微信模板单字段不支持换行且限长约200字符，组装紧凑单行摘要以防被微信静默丢弃
+    # 微信模板单字段长度限制严格（通常需控制在 30 字符内），将持仓拆分为 p1~p6 独立短字段
     positions = sorted(data["positions"], key=lambda x: x["value"], reverse=True)
-    if positions:
-        parts = []
-        for pos in positions:
-            sym = "美债" if pos["symbol"].startswith("T ") else pos["symbol"]
-            item = f"{sym} ${pos['value']:,.0f}({pos['unrealized_pnl']:+,.0f})"
-            candidate = " | ".join(parts + [item])
-            if len(candidate) > 165:
-                parts.append(f"等{len(positions)}只")
-                break
-            parts.append(item)
-        positions_str = " | ".join(parts)
-    else:
-        positions_str = "暂无持仓明细"
-
-    return {
+    payload = {
         "date": {"value": f"{dt} (账户 {data['account_id'] or '主账户'})"},
         "nav": {"value": f"{cur} ${nav:,.2f} (现金 ${data['cash']:,.2f})"},
         "pnl": {"value": pnl_str},
         "unrealized": {"value": unreal_str},
-        "positions": {"value": positions_str}
     }
+
+    for idx in range(6):
+        key = f"p{idx + 1}"
+        if idx < len(positions):
+            if idx == 5 and len(positions) > 6:
+                val_str = f"其余{len(positions) - 5}只略"
+            else:
+                pos = positions[idx]
+                sym = "美债" if pos["symbol"].startswith("T ") else pos["symbol"]
+                val_str = f"{sym} ${pos['value']:,.0f} ({pos['unrealized_pnl']:+,.0f})"
+        else:
+            val_str = "--"
+        payload[key] = {"value": val_str}
+
+    return payload
 
 
 def get_wechat_access_token(app_id: str, app_secret: str) -> str:
