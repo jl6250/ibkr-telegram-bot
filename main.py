@@ -74,17 +74,24 @@ def fetch_ibkr_statement(token: str, query_id: str) -> str:
     for ep in endpoints_to_try:
         send_url = f"{ep}?t={token}&q={query_id}&v=3"
         print(f"▶ 正在向 IBKR 发起报表生成请求 [{ep}]...")
-        for attempt in range(1, 4):
+        for attempt in range(1, 6):
             try:
                 r = requests.get(send_url, headers=HEADERS, timeout=30)
                 if r.status_code == 200:
                     if "1018" in r.text or "Too many requests" in r.text:
+                        last_err = r.text
                         print("  ⏳ 触发请求频率限制 (Error 1018)，等待 15 秒后重试...")
                         time.sleep(15)
                         continue
                     if "1001" in r.text:
-                        print("  ⏳ 报表引擎排队中 (Error 1001)，等待 10 秒后重试...")
-                        time.sleep(10)
+                        last_err = r.text
+                        print("  ⏳ 报表引擎排队中 (Error 1001)，等待 15 秒后重试...")
+                        time.sleep(15)
+                        continue
+                    if "1004" in r.text or "incomplete at this time" in r.text:
+                        last_err = r.text
+                        print("  ⏳ 账单尚未清算完成 (Error 1004)，等待 30 秒后重试...")
+                        time.sleep(30)
                         continue
                     resp = r
                     used_endpoint = ep
@@ -133,7 +140,7 @@ def fetch_ibkr_statement(token: str, query_id: str) -> str:
                 if "<FlexQueryResponse" in content or "<FlexStatements" in content:
                     print("✔ 报表获取成功！")
                     return content
-                if "Statement is not ready" in content or "1019" in content:
+                if "Statement is not ready" in content or "1019" in content or "1004" in content:
                     continue
                 if "<Status>Fail</Status>" in content:
                     err_xml = ET.fromstring(content)
